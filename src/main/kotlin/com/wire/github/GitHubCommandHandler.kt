@@ -5,6 +5,7 @@ import com.wire.github.util.ENV_VAR_HOST
 import com.wire.github.util.ActionsTokenGenerator
 import com.wire.github.util.SessionIdentifierGenerator
 import com.wire.sdk.model.QualifiedId
+import com.wire.sdk.model.WireMessage
 
 internal class GitHubCommandHandler(
     private val redisService: RedisService,
@@ -15,14 +16,46 @@ internal class GitHubCommandHandler(
 ) {
     fun response(
         command: String,
-        conversationId: QualifiedId
+        conversationId: QualifiedId,
+        mentions: List<WireMessage.Mention> = emptyList()
     ): String? =
         when (command.lowercase()) {
             HELP_COMMAND -> trackedHelp(help())
             WEBHOOK_HELP_COMMAND -> trackedHelp(webhookHelp(conversationId))
             ACTIONS_HELP_COMMAND -> trackedHelp(actionsHelp(conversationId))
-            else -> null
+            else -> registerMapping(command, conversationId, mentions)
         }
+
+    private fun registerMapping(
+        command: String,
+        conversationId: QualifiedId,
+        mentions: List<WireMessage.Mention>
+    ): String? {
+        val parts = command.split(Regex("\\s+"), limit = 4)
+        if (!parts.first().equals("/github", ignoreCase = true) ||
+            !parts.getOrNull(1).equals("map", ignoreCase = true)
+        ) {
+            return null
+        }
+        val match = MAPPING_COMMAND.matchEntire(command)
+        val mention = mentions.singleOrNull()
+        val login = match
+            ?.groupValues
+            ?.get(1)
+            .orEmpty()
+            .removePrefix("@")
+        val target = match?.groups?.get(2)
+        val selectedUser = mention?.takeIf {
+            it.offset == target?.range?.first && it.length == target.value.length
+        }
+        return if (!GITHUB_LOGIN.matches(login) || selectedUser == null) {
+            "Usage: `/github map <github-login> @Wire user` " +
+                "(select one user from Wire's mention picker)."
+        } else {
+            redisService.setAuthorMapping(conversationId, login, selectedUser.userId)
+            "Mapped GitHub @$login to the selected Wire user in this conversation."
+        }
+    }
 
     fun help(): String =
         "GitHub App supports repository webhooks and workflow-authored Actions notifications.\n\n" +
@@ -76,11 +109,19 @@ internal class GitHubCommandHandler(
         get() = host.trimEnd('/')
 
     companion object {
+        private val MAPPING_COMMAND = Regex(
+            "/github\\s+map\\s+([^\\s]+)\\s+(.+)",
+            RegexOption.IGNORE_CASE
+        )
+        private val GITHUB_LOGIN = Regex(
+            "[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?(?:\\[bot\\])?"
+        )
         const val HELP_COMMAND = "/github help"
         const val WEBHOOK_HELP_COMMAND = "/github webhook help"
         const val ACTIONS_HELP_COMMAND = "/github actions help"
         const val HELP_COMMANDS =
             "Available commands:\n" +
+                "- `/github map <github-login> @Wire user` - map a PR reviewer\n" +
                 "- `$WEBHOOK_HELP_COMMAND` - configure GitHub repository webhooks\n" +
                 "- `$ACTIONS_HELP_COMMAND` - send custom messages from GitHub Actions\n" +
                 "- `$HELP_COMMAND` - Show this help message"

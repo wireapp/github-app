@@ -20,7 +20,8 @@ class EventsHandler : WireEventsHandlerSuspending() {
     override suspend fun onTextMessageReceived(wireMessage: WireMessage.Text) {
         val response = commandHandler.response(
             command = wireMessage.text,
-            conversationId = wireMessage.conversationId
+            conversationId = wireMessage.conversationId,
+            mentions = wireMessage.mentions
         ) ?: return
 
         logger.info(

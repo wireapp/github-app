@@ -8,6 +8,8 @@ data class GitHubResponse(
     val action: String? = null,
     @SerialName("pull_request")
     val pullRequest: PullRequest? = null,
+    @SerialName("requested_reviewer")
+    val requestedReviewer: User? = null,
     val comment: Comment? = null,
     val issue: Issue? = null,
     val commits: List<Commit> = emptyList(),

@@ -143,7 +143,14 @@ fun Application.configureRouting() {
                         id = UUID.fromString(conversationId),
                         domain = conversationDomain
                     ),
-                    text = messageTemplate
+                    text = messageTemplate,
+                    mentions = templateHandler.repositoryMentions(
+                        event,
+                        response,
+                        messageTemplate,
+                        QualifiedId(UUID.fromString(conversationId), conversationDomain),
+                        redisService
+                    )
                 )
             )
             usageMetrics.onNotificationSent(event = event)
@@ -212,7 +219,8 @@ private fun Route.configureActionsRoute(
         wireAppSdk.getApplicationManager().sendMessage(
             message = WireMessage.Text.create(
                 conversationId = qualifiedConversationId,
-                text = request.text
+                text = request.text,
+                mentions = actionsMentions(request.text, qualifiedConversationId, redisService)
             )
         )
         call.response.status(HttpStatusCode.OK)

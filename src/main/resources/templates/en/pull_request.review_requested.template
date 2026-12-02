@@ -1,0 +1,4 @@
+{{#requestedReviewer}}@{{requestedReviewer.login}}, your review was requested by **{{sender.login}}**.
+**[{{repository.fullName}}]** PR #{{pullRequest.number}}: **{{{pullRequest.title}}}**
+{{pullRequest.htmlUrl}}
+{{/requestedReviewer}}

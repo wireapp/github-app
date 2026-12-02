@@ -7,6 +7,7 @@ import com.wire.github.response.model.GitHubResponse
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.util.Locale
+import java.util.UUID
 import org.slf4j.LoggerFactory
 
 class TemplateHandler {
@@ -32,6 +33,49 @@ class TemplateHandler {
             logger.info("MustacheNotFoundException: $exception")
             null
         }
+
+    fun mentionRanges(
+        event: String,
+        response: GitHubResponse
+    ): List<IntRange> {
+        val content = mutableMapOf<String, String>()
+
+        fun mark(value: String?): String? =
+            value?.let {
+                val marker = UUID.randomUUID().toString()
+                content[marker] = it
+                marker
+            }
+        val marked = when (event) {
+            "pull_request_review" -> response.copy(
+                review = response.review?.let { it.copy(body = mark(it.body)) }
+            )
+            "pull_request_review_comment", "issue_comment" -> response.copy(
+                comment = response.comment?.let { it.copy(body = mark(it.body)) }
+            )
+            "issues" -> response.copy(
+                issue = response.issue?.let {
+                    it.copy(
+                        title = mark(it.title)!!,
+                        body = mark(it.body)
+                    )
+                }
+            )
+            else -> return emptyList()
+        }
+        val rendered = handleEvent(event, marked).orEmpty()
+        // Placeholders distinguish user-authored fields from identical text in headers.
+        var adjustment = 0
+        return content.entries
+            .mapNotNull { (marker, value) ->
+                rendered.indexOf(marker).takeIf { it >= 0 }?.let { Triple(it, marker, value) }
+            }.sortedBy { it.first }
+            .map { (offset, marker, value) ->
+                val start = offset + adjustment
+                adjustment += value.length - marker.length
+                start until start + value.length
+            }
+    }
 
     private fun compileTemplate(
         event: String,

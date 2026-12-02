@@ -36,6 +36,7 @@ class ApplicationTest {
     @BeforeTest
     fun setupKoin() {
         val redisService = mockk<RedisService>()
+        every { redisService.getAuthorMappings(any()) } returns emptyMap()
         val mockWireAppSdk = mockk<WireAppSdk>(relaxed = true)
 
         startKoin {
@@ -104,6 +105,7 @@ class ApplicationTest {
     @Test
     fun `given a delivery is rendered, when GET metrics, then funnel counters are set`() {
         val redisService = mockk<RedisService>()
+        every { redisService.getAuthorMappings(any()) } returns emptyMap()
         every { redisService.isWebhookSignatureValid(any(), any(), any(), any()) } returns true
 
         val wireAppSdk = mockk<WireAppSdk>()
@@ -157,6 +159,7 @@ class ApplicationTest {
     @Test
     fun `given no template for the event, when GET metrics, then unsupported counter is exposed`() {
         val redisService = mockk<RedisService>()
+        every { redisService.getAuthorMappings(any()) } returns emptyMap()
         every { redisService.isWebhookSignatureValid(any(), any(), any(), any()) } returns true
 
         val wireAppSdk = mockk<WireAppSdk>(relaxed = true)
@@ -210,6 +213,7 @@ class ApplicationTest {
     @Test
     fun `given received event, when pull_request is created, then validations are passing`() {
         val redisService = mockk<RedisService>()
+        every { redisService.getAuthorMappings(any()) } returns emptyMap()
         every {
             redisService.isWebhookSignatureValid(
                 conversationId = CONVERSATION_ID.id.toString(),
@@ -270,6 +274,7 @@ class ApplicationTest {
     @Test
     fun `given invalid signature, when webhook is posted, then forbidden without sending`() {
         val redisService = mockk<RedisService>()
+        every { redisService.getAuthorMappings(any()) } returns emptyMap()
         every { redisService.isWebhookSignatureValid(any(), any(), any(), any()) } returns false
         val wireAppSdk = mockk<WireAppSdk>(relaxed = true)
         loadKoinModules(
@@ -299,6 +304,7 @@ class ApplicationTest {
     @Test
     fun `given malformed payload, when webhook is posted, then bad request without sending`() {
         val redisService = mockk<RedisService>()
+        every { redisService.getAuthorMappings(any()) } returns emptyMap()
         every { redisService.isWebhookSignatureValid(any(), any(), any(), any()) } returns true
         val wireAppSdk = mockk<WireAppSdk>(relaxed = true)
         loadKoinModules(
@@ -328,6 +334,7 @@ class ApplicationTest {
     @Test
     fun `given completed GitHub Actions events, when received, then messages are sent`() {
         val redisService = mockk<RedisService>()
+        every { redisService.getAuthorMappings(any()) } returns emptyMap()
         every { redisService.isWebhookSignatureValid(any(), any(), any(), any()) } returns true
 
         val wireAppSdk = mockk<WireAppSdk>()
@@ -366,6 +373,39 @@ class ApplicationTest {
     }
 
     @Test
+    fun `review request webhook mentions its mapped reviewer`() {
+        val redisService = GlobalContext.get().get<RedisService>()
+        val wireAppSdk = GlobalContext.get().get<WireAppSdk>()
+        val userId = QualifiedId(UUID.randomUUID(), "user.example.com")
+        every { redisService.isWebhookSignatureValid(any(), any(), any(), any()) } returns true
+        every { redisService.getAuthorMapping(CONVERSATION_ID, "Octocat") } returns userId
+        val sentMessage = slot<WireMessage.Text>()
+        every {
+            wireAppSdk.getApplicationManager().sendMessage(message = capture(sentMessage))
+        } returns UUID.randomUUID()
+        val payload = TestFixtures.event("pull_request.opened").replaceFirst(
+            "\"action\": \"opened\"",
+            "\"action\": \"review_requested\", " +
+                "\"requested_reviewer\": {\"login\": \"Octocat\", \"avatar_url\": \"\"}"
+        )
+
+        testApplication {
+            application { configureRouting() }
+            val response = client.post("/${CONVERSATION_ID.id}/${CONVERSATION_ID.domain}") {
+                contentType(ContentType.Application.Json)
+                header("X-GitHub-Event", "pull_request")
+                header("X-Hub-Signature", "sha1=$DUMMY_SIGNATURE")
+                header("X-GitHub-Delivery", "review-request")
+                setBody(payload)
+            }
+
+            assertEquals(HttpStatusCode.OK, response.status)
+            assertEquals(listOf(WireMessage.Mention(userId, 0, 8)), sentMessage.captured.mentions)
+            assertTrue(sentMessage.captured.text.startsWith("@Octocat,"))
+        }
+    }
+
+    @Test
     fun `given valid bearer token, when Actions message is posted, then message is sent`() {
         val (redisService, wireAppSdk) = loadActionsDependencies(tokenValid = true)
         val sentMessage = slot<WireMessage.Text>()
@@ -385,10 +425,33 @@ class ApplicationTest {
             assertEquals("", response.bodyAsText())
             assertEquals(CONVERSATION_ID, sentMessage.captured.conversationId)
             assertEquals("CI failed", sentMessage.captured.text)
+            assertTrue(sentMessage.captured.mentions.isEmpty())
             verify(exactly = 1) {
                 redisService.isActionsTokenValid(CONVERSATION_ID, ACTIONS_TOKEN)
             }
             verify(exactly = 1) { wireAppSdk.getApplicationManager().sendMessage(message = any()) }
+        }
+    }
+
+    @Test
+    fun `Actions message mentions an exact tagged name`() {
+        val (redisService, wireAppSdk) = loadActionsDependencies(tokenValid = true)
+        val userId = QualifiedId(UUID.randomUUID(), "user.example.com")
+        every { redisService.getAuthorMappings(CONVERSATION_ID) } returns mapOf("octocat" to userId)
+        val sentMessage = slot<WireMessage.Text>()
+        every {
+            wireAppSdk.getApplicationManager().sendMessage(message = capture(sentMessage))
+        } returns UUID.randomUUID()
+
+        testApplication {
+            application { configureRouting() }
+            val response = client.postActionsMessage(
+                payload = """{"text":"🚀 @octocat: CI failed"}"""
+            )
+
+            assertEquals(HttpStatusCode.OK, response.status)
+            assertEquals(listOf(WireMessage.Mention(userId, 3, 8)), sentMessage.captured.mentions)
+            assertEquals("🚀 @octocat: CI failed", sentMessage.captured.text)
         }
     }
 
@@ -514,6 +577,7 @@ class ApplicationTest {
 
     private fun loadActionsDependencies(tokenValid: Boolean): Pair<RedisService, WireAppSdk> {
         val redisService = mockk<RedisService>()
+        every { redisService.getAuthorMappings(any()) } returns emptyMap()
         every { redisService.isActionsTokenValid(any(), any()) } returns tokenValid
         val wireAppSdk = mockk<WireAppSdk>(relaxed = true)
         loadKoinModules(
