@@ -19,11 +19,23 @@ internal class GitHubCommandHandler(
         conversationId: QualifiedId,
         mentions: List<WireMessage.Mention> = emptyList()
     ): String? =
-        when (command.lowercase()) {
-            HELP_COMMAND -> trackedHelp(help())
-            WEBHOOK_HELP_COMMAND -> trackedHelp(webhookHelp(conversationId))
-            ACTIONS_HELP_COMMAND -> trackedHelp(actionsHelp(conversationId))
-            else -> registerMapping(command, conversationId, mentions)
+        when {
+            command.equals(HELP_COMMAND, ignoreCase = true) -> trackedHelp(help())
+            command.equals(
+                WEBHOOK_HELP_COMMAND,
+                ignoreCase = true
+            ) -> trackedHelp(webhookHelp(conversationId))
+            command.equals(
+                ACTIONS_HELP_COMMAND,
+                ignoreCase = true
+            ) -> trackedHelp(actionsHelp(conversationId))
+            command
+                .split(Regex("\\s+"), limit = 3)
+                .take(2)
+                .joinToString(" ")
+                .equals(MENTIONS_MAP_COMMAND, ignoreCase = true) ->
+                registerMapping(command, conversationId, mentions)
+            else -> null
         }
 
     private fun registerMapping(
@@ -31,13 +43,7 @@ internal class GitHubCommandHandler(
         conversationId: QualifiedId,
         mentions: List<WireMessage.Mention>
     ): String? {
-        val parts = command.split(Regex("\\s+"), limit = 4)
-        if (!parts.first().equals("/github", ignoreCase = true) ||
-            !parts.getOrNull(1).equals("map", ignoreCase = true)
-        ) {
-            return null
-        }
-        val match = MAPPING_COMMAND.matchEntire(command)
+        val match = MAPPING_COMMAND.matchEntire(command.trimEnd())
         val mention = mentions.singleOrNull()
         val login = match
             ?.groupValues
@@ -49,7 +55,7 @@ internal class GitHubCommandHandler(
             it.offset == target?.range?.first && it.length == target.value.length
         }
         return if (!GITHUB_LOGIN.matches(login) || selectedUser == null) {
-            "Usage: `/github map <github-login> @Wire user` " +
+            "Usage: `$MENTIONS_MAP_COMMAND <github-login> @Wire user` " +
                 "(select one user from Wire's mention picker)."
         } else {
             redisService.setAuthorMapping(conversationId, login, selectedUser.userId)
@@ -109,8 +115,9 @@ internal class GitHubCommandHandler(
         get() = host.trimEnd('/')
 
     companion object {
+        const val MENTIONS_MAP_COMMAND = "/github map"
         private val MAPPING_COMMAND = Regex(
-            "/github\\s+map\\s+([^\\s]+)\\s+(.+)",
+            MENTIONS_MAP_COMMAND.replace(" ", "\\s+") + "\\s+([^\\s]+)\\s+(.+)",
             RegexOption.IGNORE_CASE
         )
         private val GITHUB_LOGIN = Regex(
@@ -121,7 +128,7 @@ internal class GitHubCommandHandler(
         const val ACTIONS_HELP_COMMAND = "/github actions help"
         const val HELP_COMMANDS =
             "Available commands:\n" +
-                "- `/github map <github-login> @Wire user` - map a PR reviewer\n" +
+                "- `$MENTIONS_MAP_COMMAND <github-login> @Wire user` - map a GitHub user\n" +
                 "- `$WEBHOOK_HELP_COMMAND` - configure GitHub repository webhooks\n" +
                 "- `$ACTIONS_HELP_COMMAND` - send custom messages from GitHub Actions\n" +
                 "- `$HELP_COMMAND` - Show this help message"

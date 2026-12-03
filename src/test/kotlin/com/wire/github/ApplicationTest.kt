@@ -2,6 +2,8 @@ package com.wire.github
 
 import com.wire.github.metrics.UsageMetrics
 import com.wire.github.util.TemplateHandler
+import com.wire.github.util.KtxSerializer
+import com.wire.github.response.model.GitHubResponse
 import com.wire.sdk.WireAppSdk
 import com.wire.sdk.model.QualifiedId
 import com.wire.sdk.model.WireMessage
@@ -452,6 +454,69 @@ class ApplicationTest {
             assertEquals(HttpStatusCode.OK, response.status)
             assertEquals(listOf(WireMessage.Mention(userId, 3, 8)), sentMessage.captured.mentions)
             assertEquals("🚀 @octocat: CI failed", sentMessage.captured.text)
+        }
+    }
+
+    @Test
+    fun `mention lookup failures do not prevent Actions delivery`() {
+        val (redisService, wireAppSdk) = loadActionsDependencies(tokenValid = true)
+        val message = slot<WireMessage.Text>()
+        every { wireAppSdk.getApplicationManager().sendMessage(capture(message)) } returns
+            UUID.randomUUID()
+        for (failure in listOf(
+            IllegalStateException("Redis unavailable"),
+            IllegalArgumentException("Bad ID")
+        )) {
+            every { redisService.getAuthorMappings(CONVERSATION_ID) } throws failure
+            testApplication {
+                application { configureRouting() }
+                assertEquals(HttpStatusCode.OK, client.postActionsMessage().status)
+                assertEquals("CI failed", message.captured.text)
+                assertTrue(message.captured.mentions.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun `comment delivery resolves body tags and survives mention lookup failures`() {
+        val redisService = GlobalContext.get().get<RedisService>()
+        val wireAppSdk = GlobalContext.get().get<WireAppSdk>()
+        val user = QualifiedId(UUID.randomUUID(), "other.example.com")
+        every { redisService.isWebhookSignatureValid(any(), any(), any(), any()) } returns true
+        val message = slot<WireMessage.Text>()
+        every { wireAppSdk.getApplicationManager().sendMessage(capture(message)) } returns
+            UUID.randomUUID()
+        val original = KtxSerializer.json.decodeFromString<GitHubResponse>(
+            TestFixtures.event("issue_comment.created")
+        )
+        val model = original.copy(
+            comment = original.comment!!.copy(body = "🚀 @target please check")
+        )
+        val payload = KtxSerializer.json.encodeToString(model)
+        for (failure in listOf(
+            null,
+            IllegalStateException("Redis unavailable"),
+            IllegalArgumentException("Bad ID")
+        )) {
+            if (failure == null) {
+                every { redisService.getAuthorMappings(CONVERSATION_ID) } returns
+                    mapOf("target" to user)
+            } else {
+                every { redisService.getAuthorMappings(CONVERSATION_ID) } throws failure
+            }
+            testApplication {
+                application { configureRouting() }
+                val result = client.post("/${CONVERSATION_ID.id}/${CONVERSATION_ID.domain}") {
+                    contentType(ContentType.Application.Json)
+                    header("X-GitHub-Event", "issue_comment")
+                    header("X-Hub-Signature", "sha1=$DUMMY_SIGNATURE")
+                    header("X-GitHub-Delivery", "comment")
+                    setBody(payload)
+                }
+                assertEquals(HttpStatusCode.OK, result.status)
+                assertTrue(message.captured.text.contains("🚀 @target please check"))
+                assertEquals(if (failure == null) 1 else 0, message.captured.mentions.size)
+            }
         }
     }
 

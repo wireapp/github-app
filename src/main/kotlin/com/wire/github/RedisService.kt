@@ -23,6 +23,10 @@ class RedisService(
                 "${conversationId.toWebhookStorageKey()}:authors",
                 login
             )?.let(QualifiedId::fromFullString)
+            ?: getAuthorMappings(conversationId)
+                .entries
+                .singleOrNull { it.key.equals(login, ignoreCase = true) }
+                ?.value
 
     fun getAuthorMappings(conversationId: QualifiedId): Map<String, QualifiedId> =
         storage

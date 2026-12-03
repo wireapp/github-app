@@ -92,6 +92,10 @@ Any conversation participant can register or replace a mapping. Use the same com
 | Custom Actions message | Explicit tags in `text`. |
 | Other repository notifications | Nobody. |
 
+Automatic review requests also accept a unique mapping with different capitalization.
+If mention resolution fails, notifications are still delivered as plain text. Tags inside
+code spans or blocks currently follow the same mention rules as other text.
+
 Explicit tags require `@` and exact capitalization: mapping `octocat` matches `@octocat`,
 but not `octocat` or `@Octocat`. Unmapped tags remain text. Email addresses and URL paths
 are excluded. Team review requests do not create individual notifications.

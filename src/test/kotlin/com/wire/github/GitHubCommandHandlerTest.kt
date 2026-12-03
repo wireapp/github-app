@@ -154,6 +154,28 @@ class GitHubCommandHandlerTest {
         verify(exactly = 0) { redisService.setAuthorMapping(any(), any(), any()) }
     }
 
+    @Test
+    fun `map accepts trailing whitespace but rejects extra text and unrelated commands`() {
+        val user = QualifiedId(UUID.randomUUID(), "other.example.com")
+        val command = "/github map Octocat @Wire User"
+        val mentions = listOf(WireMessage.Mention(user, command.indexOf("@Wire"), 10))
+        every { redisService.setAuthorMapping(CONVERSATION_ID, "Octocat", user) } returns Unit
+
+        assertContains(
+            handler.response("$command  ", CONVERSATION_ID, mentions).orEmpty(),
+            "Mapped"
+        )
+        assertContains(
+            handler.response("$command extra", CONVERSATION_ID, mentions).orEmpty(),
+            "Usage:"
+        )
+        assertNull(
+            handler.response("/github mapping Octocat @Wire User", CONVERSATION_ID, mentions)
+        )
+        assertNull(handler.response("hello /github map", CONVERSATION_ID, mentions))
+        verify(exactly = 1) { redisService.setAuthorMapping(CONVERSATION_ID, "Octocat", user) }
+    }
+
     private companion object {
         val CONVERSATION_ID = QualifiedId(UUID.randomUUID(), "conversation.example.com")
         const val EXISTING_SECRET = "existing-secret"

@@ -18,6 +18,16 @@ class RedisServiceTest {
     private val service = RedisService(storage)
 
     @Test
+    fun `automatic reviewer lookup falls back to a unique case insensitive mapping`() {
+        val user = QualifiedId(UUID.randomUUID(), "other.example.com")
+        every { storage.hget("$WEBHOOK_STORAGE_KEY:authors", "Octocat") } returns null
+        every { storage.hgetall("$WEBHOOK_STORAGE_KEY:authors") } returns
+            mapOf("octocat" to user.toFullString())
+
+        assertEquals(user, service.getAuthorMapping(CONVERSATION_ID, "Octocat"))
+    }
+
+    @Test
     fun `author mappings are loaded only for the qualified conversation`() {
         val user = QualifiedId(UUID.randomUUID(), "other.example.com")
         every { storage.hgetall("$WEBHOOK_STORAGE_KEY:authors") } returns

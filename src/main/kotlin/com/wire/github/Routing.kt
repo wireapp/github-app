@@ -144,13 +144,15 @@ fun Application.configureRouting() {
                         domain = conversationDomain
                     ),
                     text = messageTemplate,
-                    mentions = templateHandler.repositoryMentions(
-                        event,
-                        response,
-                        messageTemplate,
-                        QualifiedId(UUID.fromString(conversationId), conversationDomain),
-                        redisService
-                    )
+                    mentions = call.resolveMentions {
+                        templateHandler.repositoryMentions(
+                            event,
+                            response,
+                            messageTemplate,
+                            QualifiedId(UUID.fromString(conversationId), conversationDomain),
+                            redisService
+                        )
+                    }
                 )
             )
             usageMetrics.onNotificationSent(event = event)
@@ -220,7 +222,9 @@ private fun Route.configureActionsRoute(
             message = WireMessage.Text.create(
                 conversationId = qualifiedConversationId,
                 text = request.text,
-                mentions = actionsMentions(request.text, qualifiedConversationId, redisService)
+                mentions = call.resolveMentions {
+                    actionsMentions(request.text, qualifiedConversationId, redisService)
+                }
             )
         )
         call.response.status(HttpStatusCode.OK)
@@ -269,3 +273,19 @@ private fun ApplicationCall.bearerToken(): String? {
             it.none(Char::isWhitespace)
     }
 }
+
+@Suppress("TooGenericExceptionCaught") // Optional enrichment must not prevent message delivery.
+private fun ApplicationCall.resolveMentions(
+    resolve: () -> List<WireMessage.Mention>
+): List<WireMessage.Mention> =
+    try {
+        resolve()
+    } catch (exception: java.util.concurrent.CancellationException) {
+        throw exception
+    } catch (exception: Exception) {
+        application.log.warn(
+            "Failed to resolve mentions; sending notification without mentions",
+            exception
+        )
+        emptyList()
+    }

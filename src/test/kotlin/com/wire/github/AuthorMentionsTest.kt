@@ -63,8 +63,8 @@ class AuthorMentionsTest {
             val model = original.copy(
                 review = original.review?.copy(body = body, user = author),
                 comment = original.comment?.copy(body = body, user = author),
-                pullRequest = original.pullRequest?.copy(title = "@target in title"),
-                issue = original.issue?.copy(title = "@target in title")
+                pullRequest = original.pullRequest?.copy(title = body),
+                issue = original.issue?.copy(title = body)
             )
             val text = handler.handleEvent(event, model).orEmpty()
             val mentions = handler.repositoryMentions(
@@ -76,7 +76,7 @@ class AuthorMentionsTest {
             )
 
             assertEquals(1, mentions.size, event)
-            assertEquals(text.indexOf(body) + 3, mentions.single().offset, event)
+            assertEquals(text.lastIndexOf(body) + 3, mentions.single().offset, event)
             assertEquals(userId, mentions.single().userId, event)
         }
     }
