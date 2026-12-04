@@ -10,9 +10,41 @@ import java.util.UUID
 import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
+@Suppress("TooManyFunctions")
 class RedisService(
     private val storage: RedisCommands<String, String>
 ) {
+    fun getAuthorMapping(
+        conversationId: QualifiedId,
+        login: String
+    ): QualifiedId? =
+        storage
+            .hget(
+                "${conversationId.toWebhookStorageKey()}:authors",
+                login
+            )?.let(QualifiedId::fromFullString)
+            ?: getAuthorMappings(conversationId)
+                .entries
+                .singleOrNull { it.key.equals(login, ignoreCase = true) }
+                ?.value
+
+    fun getAuthorMappings(conversationId: QualifiedId): Map<String, QualifiedId> =
+        storage
+            .hgetall("${conversationId.toWebhookStorageKey()}:authors")
+            .mapValues { (_, userId) -> QualifiedId.fromFullString(userId) }
+
+    fun setAuthorMapping(
+        conversationId: QualifiedId,
+        login: String,
+        userId: QualifiedId
+    ) {
+        storage.hset(
+            "${conversationId.toWebhookStorageKey()}:authors",
+            login,
+            userId.toFullString()
+        )
+    }
+
     fun getWebhookSecret(conversationId: QualifiedId): String? =
         storage.get(conversationId.toWebhookStorageKey())
 

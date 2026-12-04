@@ -2,6 +2,7 @@ package com.wire.github
 
 import com.wire.github.metrics.UsageMetrics
 import com.wire.sdk.model.QualifiedId
+import com.wire.sdk.model.WireMessage
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -113,6 +114,66 @@ class GitHubCommandHandlerTest {
     fun `unknown command is ignored`() {
         assertNull(handler.response("/github unknown", CONVERSATION_ID))
         verify(exactly = 0) { usageMetrics.onHelpCommand() }
+    }
+
+    @Test
+    fun `map registers the selected user with its domain`() {
+        val user = QualifiedId(UUID.randomUUID(), "other.example.com")
+        val command = "/github map Octocat @Wire User"
+        every { redisService.setAuthorMapping(CONVERSATION_ID, "Octocat", user) } returns Unit
+
+        val response = handler.response(
+            command,
+            CONVERSATION_ID,
+            listOf(WireMessage.Mention(user, command.indexOf("@Wire"), "@Wire User".length))
+        )
+
+        assertContains(response.orEmpty(), "Mapped GitHub @Octocat")
+        verify(exactly = 1) { redisService.setAuthorMapping(CONVERSATION_ID, "Octocat", user) }
+    }
+
+    @Test
+    fun `map rejects plain text users invalid logins and misplaced mentions`() {
+        val user = QualifiedId(UUID.randomUUID(), "example.com")
+        for (command in listOf(
+            "/github map octocat @User",
+            "/github map bad/name @User",
+            "/github map"
+        )) {
+            assertContains(handler.response(command, CONVERSATION_ID).orEmpty(), "Usage:")
+            assertContains(
+                handler
+                    .response(
+                        command,
+                        CONVERSATION_ID,
+                        listOf(WireMessage.Mention(user, 0, 5))
+                    ).orEmpty(),
+                "Usage:"
+            )
+        }
+        verify(exactly = 0) { redisService.setAuthorMapping(any(), any(), any()) }
+    }
+
+    @Test
+    fun `map accepts trailing whitespace but rejects extra text and unrelated commands`() {
+        val user = QualifiedId(UUID.randomUUID(), "other.example.com")
+        val command = "/github map Octocat @Wire User"
+        val mentions = listOf(WireMessage.Mention(user, command.indexOf("@Wire"), 10))
+        every { redisService.setAuthorMapping(CONVERSATION_ID, "Octocat", user) } returns Unit
+
+        assertContains(
+            handler.response("$command  ", CONVERSATION_ID, mentions).orEmpty(),
+            "Mapped"
+        )
+        assertContains(
+            handler.response("$command extra", CONVERSATION_ID, mentions).orEmpty(),
+            "Usage:"
+        )
+        assertNull(
+            handler.response("/github mapping Octocat @Wire User", CONVERSATION_ID, mentions)
+        )
+        assertNull(handler.response("hello /github map", CONVERSATION_ID, mentions))
+        verify(exactly = 1) { redisService.setAuthorMapping(CONVERSATION_ID, "Octocat", user) }
     }
 
     private companion object {

@@ -74,11 +74,32 @@ The action accepts these inputs:
 
 | Command | Description |
 |---------|-------------|
+| `/github map <github-login> @Wire user` | Register or replace an author mapping for this conversation; select the user with Wire’s mention picker. |
 | `/github help` | List available commands and notification approaches. |
 | `/github tokens` | Show or create the webhook secret and Actions token. |
 | `/github webhook help` | Show repository webhook setup instructions. |
 | `/github actions help` | Show the Actions endpoint, token usage, and reusable action example. |
 
+
+Mappings are stored in Redis per conversation and preserve the registered login's capitalization.
+Any conversation participant can register or replace a mapping. Use the same command again to update it.
+
+| Notification | Who receives a native Wire mention |
+|--------------|-------------------------------------|
+| PR review request | The mapped requested reviewer. |
+| PR review, PR inline comment, issue/PR conversation comment | Explicit `@github-login` tags in the body, excluding the reviewer/comment author. |
+| Issue opened, reopened, closed | Explicit tags in the rendered title/body, excluding the issue author. |
+| Custom Actions message | Explicit tags in `text`. |
+| Other repository notifications | Nobody. |
+
+Automatic review requests also accept a unique mapping with different capitalization.
+If mention resolution fails, notifications are still delivered as plain text. Tags inside
+code spans or blocks currently follow the same mention rules as other text.
+
+Explicit tags require `@` and exact capitalization: mapping `octocat` matches `@octocat`,
+but not `octocat` or `@Octocat`. Unmapped tags remain text. Email addresses and URL paths
+are excluded. Team review requests do not create individual notifications.
+Enable **Pull requests** in the repository webhook settings to receive review requests.
 
 ## Building & Running
 

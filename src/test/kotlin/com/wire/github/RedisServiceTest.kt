@@ -18,6 +18,38 @@ class RedisServiceTest {
     private val service = RedisService(storage)
 
     @Test
+    fun `automatic reviewer lookup falls back to a unique case insensitive mapping`() {
+        val user = QualifiedId(UUID.randomUUID(), "other.example.com")
+        every { storage.hget("$WEBHOOK_STORAGE_KEY:authors", "Octocat") } returns null
+        every { storage.hgetall("$WEBHOOK_STORAGE_KEY:authors") } returns
+            mapOf("octocat" to user.toFullString())
+
+        assertEquals(user, service.getAuthorMapping(CONVERSATION_ID, "Octocat"))
+    }
+
+    @Test
+    fun `author mappings are loaded only for the qualified conversation`() {
+        val user = QualifiedId(UUID.randomUUID(), "other.example.com")
+        every { storage.hgetall("$WEBHOOK_STORAGE_KEY:authors") } returns
+            mapOf("octocat" to user.toFullString())
+
+        assertEquals(mapOf("octocat" to user), service.getAuthorMappings(CONVERSATION_ID))
+    }
+
+    @Test
+    fun `author mapping preserves domain and login capitalization`() {
+        val user = QualifiedId(UUID.randomUUID(), "other.example.com")
+        val key = "$WEBHOOK_STORAGE_KEY:authors"
+        every { storage.hset(key, "OctoCat", user.toFullString()) } returns true
+        every { storage.hget(key, "OctoCat") } returns user.toFullString()
+
+        service.setAuthorMapping(CONVERSATION_ID, "OctoCat", user)
+
+        assertEquals(user, service.getAuthorMapping(CONVERSATION_ID, "OctoCat"))
+        verify { storage.hset(key, "OctoCat", user.toFullString()) }
+    }
+
+    @Test
     fun `get webhook secret reads the conversation storage key`() {
         every { storage.get(WEBHOOK_STORAGE_KEY) } returns WEBHOOK_SECRET
 
