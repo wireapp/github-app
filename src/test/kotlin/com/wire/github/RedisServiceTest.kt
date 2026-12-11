@@ -18,6 +18,25 @@ class RedisServiceTest {
     private val service = RedisService(storage)
 
     @Test
+    fun `remove mapping deletes all case variants only in the qualified conversation`() {
+        val key = "$WEBHOOK_STORAGE_KEY:authors"
+        every { storage.hkeys(key) } returns listOf("Octocat", "octocat", "someone-else")
+        every { storage.hdel(key, "Octocat", "octocat") } returns 2L
+
+        assertTrue(service.removeAuthorMapping(CONVERSATION_ID, "OCTOCAT"))
+        verify(exactly = 1) { storage.hdel(key, "Octocat", "octocat") }
+    }
+
+    @Test
+    fun `remove missing mapping does not issue an empty delete`() {
+        val key = "$WEBHOOK_STORAGE_KEY:authors"
+        every { storage.hkeys(key) } returns listOf("someone-else")
+
+        assertFalse(service.removeAuthorMapping(CONVERSATION_ID, "octocat"))
+        verify(exactly = 0) { storage.hdel(any(), *anyVararg()) }
+    }
+
+    @Test
     fun `automatic reviewer lookup falls back to a unique case insensitive mapping`() {
         val user = QualifiedId(UUID.randomUUID(), "other.example.com")
         every { storage.hget("$WEBHOOK_STORAGE_KEY:authors", "Octocat") } returns null

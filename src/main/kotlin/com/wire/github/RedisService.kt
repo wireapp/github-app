@@ -45,6 +45,15 @@ class RedisService(
         )
     }
 
+    fun removeAuthorMapping(
+        conversationId: QualifiedId,
+        login: String
+    ): Boolean {
+        val key = "${conversationId.toWebhookStorageKey()}:authors"
+        val fields = storage.hkeys(key).filter { it.equals(login, ignoreCase = true) }
+        return fields.isNotEmpty() && storage.hdel(key, *fields.toTypedArray()) > 0
+    }
+
     fun getWebhookSecret(conversationId: QualifiedId): String? =
         storage.get(conversationId.toWebhookStorageKey())
 

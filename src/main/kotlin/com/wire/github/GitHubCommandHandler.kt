@@ -6,19 +6,29 @@ import com.wire.github.util.ActionsTokenGenerator
 import com.wire.github.util.SessionIdentifierGenerator
 import com.wire.sdk.model.QualifiedId
 import com.wire.sdk.model.WireMessage
+import com.wire.sdk.model.WireUser
+import org.slf4j.LoggerFactory
 
 internal class GitHubCommandHandler(
     private val redisService: RedisService,
     private val usageMetrics: UsageMetrics,
+    private val getUsers: (List<QualifiedId>) -> List<WireUser>,
     private val host: String = ENV_VAR_HOST,
     private val generateSecret: () -> String = SessionIdentifierGenerator::generate,
     private val generateActionsToken: () -> String = ActionsTokenGenerator::generate
 ) {
+    data class Response(
+        val text: String
+    )
+
+    private val logger = LoggerFactory.getLogger(this::class.java)
+
     fun response(
         command: String,
         conversationId: QualifiedId,
-        mentions: List<WireMessage.Mention> = emptyList()
-    ): String? =
+        mentions: List<WireMessage.Mention> = emptyList(),
+        senderId: QualifiedId? = null
+    ): Response? =
         when {
             command.equals(HELP_COMMAND, ignoreCase = true) -> trackedHelp(help())
             command.equals(
@@ -30,19 +40,31 @@ internal class GitHubCommandHandler(
                 ignoreCase = true
             ) -> trackedHelp(actionsHelp(conversationId))
             command
+                .trimEnd()
+                .split(Regex("\\s+"))
+                .joinToString(" ")
+                .equals(MAPPINGS_LIST_COMMAND, ignoreCase = true) -> listMappings(conversationId)
+            command
+                .split(Regex("\\s+"), limit = 3)
+                .take(2)
+                .joinToString(" ")
+                .equals(MENTIONS_UNMAP_COMMAND, ignoreCase = true) ->
+                removeMapping(command, conversationId)
+            command
                 .split(Regex("\\s+"), limit = 3)
                 .take(2)
                 .joinToString(" ")
                 .equals(MENTIONS_MAP_COMMAND, ignoreCase = true) ->
-                registerMapping(command, conversationId, mentions)
+                registerMapping(command, conversationId, mentions, senderId)
             else -> null
         }
 
     private fun registerMapping(
         command: String,
         conversationId: QualifiedId,
-        mentions: List<WireMessage.Mention>
-    ): String? {
+        mentions: List<WireMessage.Mention>,
+        senderId: QualifiedId?
+    ): Response? {
         val match = MAPPING_COMMAND.matchEntire(command.trimEnd())
         val mention = mentions.singleOrNull()
         val login = match
@@ -54,12 +76,66 @@ internal class GitHubCommandHandler(
         val selectedUser = mention?.takeIf {
             it.offset == target?.range?.first && it.length == target.value.length
         }
-        return if (!GITHUB_LOGIN.matches(login) || selectedUser == null) {
-            "Usage: `$MENTIONS_MAP_COMMAND <github-login> @Wire user` " +
-                "(select one user from Wire's mention picker)."
+        val userId = if (target?.value == "@me") senderId else selectedUser?.userId
+        return if (!GITHUB_LOGIN.matches(login) || userId == null) {
+            Response(
+                "Usage: `$MENTIONS_MAP_COMMAND <github-login> @Wire user` " +
+                    "(select one user from Wire's mention picker, or use @me to map yourself)."
+            )
         } else {
-            redisService.setAuthorMapping(conversationId, login, selectedUser.userId)
-            "Mapped GitHub @$login to the selected Wire user in this conversation."
+            try {
+                redisService.setAuthorMapping(conversationId, login, userId)
+                Response("Mapped GitHub @$login in this conversation.")
+            } catch (exception: Exception) {
+                logger.error("Failed to save GitHub author mapping", exception)
+                null
+            }
+        }
+    }
+
+    private fun listMappings(conversationId: QualifiedId): Response? =
+        try {
+            val mappings = redisService.getAuthorMappings(conversationId)
+            Response(
+                if (mappings.isEmpty()) {
+                    "No GitHub mappings in this conversation."
+                } else {
+                    val names = getUsers(mappings.values.distinct()).associate { it.id to it.name }
+                    "GitHub mappings in this conversation:\n" +
+                        mappings.entries
+                            .sortedBy { it.key.lowercase() }
+                            .joinToString(
+                                "\n"
+                            ) { (login, user) ->
+                                val name = names[user]?.takeIf { it.isNotBlank() } ?: "Unknown user"
+                                "@$login → $name"
+                            }
+                }
+            )
+        } catch (exception: Exception) {
+            logger.error("Failed to list GitHub author mappings", exception)
+            null
+        }
+
+    private fun removeMapping(
+        command: String,
+        conversationId: QualifiedId
+    ): Response? {
+        val parts = command.trimEnd().split(Regex("\\s+"))
+        val login = parts.getOrNull(2).orEmpty().removePrefix("@")
+        return if (parts.size != 3 || !GITHUB_LOGIN.matches(login)) {
+            Response("Usage: `$MENTIONS_UNMAP_COMMAND <github-login>`.")
+        } else {
+            try {
+                if (redisService.removeAuthorMapping(conversationId, login)) {
+                    Response("Removed the mapping for GitHub @$login in this conversation.")
+                } else {
+                    Response("No mapping found for GitHub @$login in this conversation.")
+                }
+            } catch (exception: Exception) {
+                logger.error("Failed to remove GitHub author mapping", exception)
+                null
+            }
         }
     }
 
@@ -96,8 +172,8 @@ internal class GitHubCommandHandler(
             "```"
     }
 
-    private fun trackedHelp(response: String): String =
-        response.also { usageMetrics.onHelpCommand() }
+    private fun trackedHelp(response: String): Response =
+        Response(response).also { usageMetrics.onHelpCommand() }
 
     private fun getOrCreateSecret(conversationId: QualifiedId): String =
         redisService.getWebhookSecret(conversationId)
@@ -116,6 +192,8 @@ internal class GitHubCommandHandler(
 
     companion object {
         const val MENTIONS_MAP_COMMAND = "/github map"
+        const val MAPPINGS_LIST_COMMAND = "/github map list"
+        const val MENTIONS_UNMAP_COMMAND = "/github unmap"
         private val MAPPING_COMMAND = Regex(
             MENTIONS_MAP_COMMAND.replace(" ", "\\s+") + "\\s+([^\\s]+)\\s+(.+)",
             RegexOption.IGNORE_CASE
@@ -129,6 +207,9 @@ internal class GitHubCommandHandler(
         const val HELP_COMMANDS =
             "Available commands:\n" +
                 "- `$MENTIONS_MAP_COMMAND <github-login> @Wire user` - map a GitHub user\n" +
+                "- `$MENTIONS_MAP_COMMAND <github-login> @me` - map yourself\n" +
+                "- `$MAPPINGS_LIST_COMMAND` - list mappings in this conversation\n" +
+                "- `$MENTIONS_UNMAP_COMMAND <github-login>` - remove a mapping\n" +
                 "- `$WEBHOOK_HELP_COMMAND` - configure GitHub repository webhooks\n" +
                 "- `$ACTIONS_HELP_COMMAND` - send custom messages from GitHub Actions\n" +
                 "- `$HELP_COMMAND` - Show this help message"

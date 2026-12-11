@@ -75,11 +75,16 @@ The action accepts these inputs:
 | Command | Description |
 |---------|-------------|
 | `/github map <github-login> @Wire user` | Register or replace an author mapping for this conversation; select the user with Wire’s mention picker. |
+| `/github map <github-login> @me` | Map a GitHub handle to yourself in this conversation; no mention picker required. |
+| `/github map list` | List all GitHub handles and Wire display names in this conversation, without mentions or notifications. |
+| `/github unmap <github-login>` | Remove a mapping in this conversation (case-insensitive GitHub handle). |
 | `/github help` | List available commands and notification approaches. |
 | `/github tokens` | Show or create the webhook secret and Actions token. |
 | `/github webhook help` | Show repository webhook setup instructions. |
 | `/github actions help` | Show the Actions endpoint, token usage, and reusable action example. |
 
+
+Successful mappings and removals receive a confirmation message. Invalid commands receive usage help; operational failures are logged without sending a message.
 
 Mappings are stored in Redis per conversation and preserve the registered login's capitalization.
 Any conversation participant can register or replace a mapping. Use the same command again to update it.

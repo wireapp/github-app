@@ -3,20 +3,24 @@ package com.wire.github
 import com.wire.github.metrics.UsageMetrics
 import com.wire.sdk.model.QualifiedId
 import com.wire.sdk.model.WireMessage
+import com.wire.sdk.model.WireUser
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class GitHubCommandHandlerTest {
     private val redisService = mockk<RedisService>()
     private val usageMetrics = mockk<UsageMetrics>(relaxed = true)
+    private val getUsers = mockk<(List<QualifiedId>) -> List<WireUser>>()
     private val handler = GitHubCommandHandler(
         redisService = redisService,
         usageMetrics = usageMetrics,
+        getUsers = getUsers,
         host = "https://github-app.example.com/",
         generateSecret = { GENERATED_SECRET },
         generateActionsToken = { GENERATED_ACTIONS_TOKEN }
@@ -117,6 +121,40 @@ class GitHubCommandHandlerTest {
     }
 
     @Test
+    fun `map me registers the sender with its domain without a mention`() {
+        val sender = QualifiedId(UUID.randomUUID(), "sender.example.com")
+        every { redisService.setAuthorMapping(CONVERSATION_ID, "Octocat", sender) } returns Unit
+
+        val response = handler.response(
+            "/github map Octocat @me",
+            CONVERSATION_ID,
+            senderId = sender
+        )
+
+        assertEquals(
+            GitHubCommandHandler.Response("Mapped GitHub @Octocat in this conversation."),
+            response
+        )
+        verify(exactly = 1) { redisService.setAuthorMapping(CONVERSATION_ID, "Octocat", sender) }
+    }
+
+    @Test
+    fun `map me rejects missing sender invalid login and extra text`() {
+        val sender = QualifiedId(UUID.randomUUID(), "sender.example.com")
+        assertContains(
+            handler.response("/github map octocat @me", CONVERSATION_ID).orEmpty(),
+            "Usage:"
+        )
+        for (command in listOf("/github map bad/name @me", "/github map octocat @me extra")) {
+            assertContains(
+                handler.response(command, CONVERSATION_ID, senderId = sender).orEmpty(),
+                "Usage:"
+            )
+        }
+        verify(exactly = 0) { redisService.setAuthorMapping(any(), any(), any()) }
+    }
+
+    @Test
     fun `map registers the selected user with its domain`() {
         val user = QualifiedId(UUID.randomUUID(), "other.example.com")
         val command = "/github map Octocat @Wire User"
@@ -128,7 +166,10 @@ class GitHubCommandHandlerTest {
             listOf(WireMessage.Mention(user, command.indexOf("@Wire"), "@Wire User".length))
         )
 
-        assertContains(response.orEmpty(), "Mapped GitHub @Octocat")
+        assertEquals(
+            GitHubCommandHandler.Response("Mapped GitHub @Octocat in this conversation."),
+            response
+        )
         verify(exactly = 1) { redisService.setAuthorMapping(CONVERSATION_ID, "Octocat", user) }
     }
 
@@ -161,9 +202,9 @@ class GitHubCommandHandlerTest {
         val mentions = listOf(WireMessage.Mention(user, command.indexOf("@Wire"), 10))
         every { redisService.setAuthorMapping(CONVERSATION_ID, "Octocat", user) } returns Unit
 
-        assertContains(
-            handler.response("$command  ", CONVERSATION_ID, mentions).orEmpty(),
-            "Mapped"
+        assertEquals(
+            GitHubCommandHandler.Response("Mapped GitHub @Octocat in this conversation."),
+            handler.response("$command  ", CONVERSATION_ID, mentions)
         )
         assertContains(
             handler.response("$command extra", CONVERSATION_ID, mentions).orEmpty(),
@@ -175,6 +216,112 @@ class GitHubCommandHandlerTest {
         assertNull(handler.response("hello /github map", CONVERSATION_ID, mentions))
         verify(exactly = 1) { redisService.setAuthorMapping(CONVERSATION_ID, "Octocat", user) }
     }
+
+    @Test
+    fun `map stays silent on storage failure`() {
+        val sender = QualifiedId(UUID.randomUUID(), "sender.example.com")
+        every { redisService.setAuthorMapping(any(), any(), any()) } throws
+            IllegalStateException("private storage details")
+
+        val response = handler.response(
+            "/github map octocat @me",
+            CONVERSATION_ID,
+            senderId = sender
+        )
+
+        assertNull(response)
+    }
+
+    @Test
+    fun `list shows all mappings including case variants in this conversation`() {
+        val user = QualifiedId(UUID.randomUUID(), "other.example.com")
+        every { redisService.getAuthorMappings(CONVERSATION_ID) } returns
+            linkedMapOf("zebra" to user, "Octocat" to user, "octocat" to user)
+
+        val profile = mockk<WireUser>()
+        every { profile.id } returns user
+        every { profile.name } returns "Alice Example"
+        every { getUsers(listOf(user)) } returns listOf(profile)
+
+        val response = handler.response("/GITHUB  MAP LIST  ", CONVERSATION_ID).orEmpty()
+
+        assertContains(response, "@Octocat → Alice Example")
+        assertContains(response, "@octocat → Alice Example")
+        assertContains(response, "@zebra → Alice Example")
+        verify(exactly = 1) { getUsers(listOf(user)) }
+        verify(exactly = 0) { redisService.setAuthorMapping(any(), any(), any()) }
+    }
+
+    @Test
+    fun `list reports empty mappings and stays silent on storage failure`() {
+        every { redisService.getAuthorMappings(CONVERSATION_ID) } returns emptyMap()
+        assertEquals(
+            "No GitHub mappings in this conversation.",
+            handler.response("/github map list", CONVERSATION_ID).orEmpty()
+        )
+        every { redisService.getAuthorMappings(CONVERSATION_ID) } throws
+            IllegalStateException("private storage details")
+        assertNull(handler.response("/github map list", CONVERSATION_ID))
+    }
+
+    @Test
+    fun `list uses a name placeholder for unavailable profiles`() {
+        val user = QualifiedId(UUID.randomUUID(), "other.example.com")
+        every { redisService.getAuthorMappings(CONVERSATION_ID) } returns mapOf("octocat" to user)
+        every { getUsers(listOf(user)) } returns emptyList()
+
+        assertEquals(
+            "GitHub mappings in this conversation:\n@octocat → Unknown user",
+            handler.response("/github map list", CONVERSATION_ID).orEmpty()
+        )
+    }
+
+    @Test
+    fun `list stays silent on profile lookup failure`() {
+        val user = QualifiedId(UUID.randomUUID(), "other.example.com")
+        every { redisService.getAuthorMappings(CONVERSATION_ID) } returns mapOf("octocat" to user)
+        every { getUsers(listOf(user)) } throws IllegalStateException("private API details")
+
+        assertNull(handler.response("/github map list", CONVERSATION_ID))
+    }
+
+    @Test
+    fun `unmap removes a handle and reports missing mappings`() {
+        every { redisService.removeAuthorMapping(CONVERSATION_ID, "Octocat") } returns true
+        assertEquals(
+            GitHubCommandHandler.Response(
+                "Removed the mapping for GitHub @Octocat in this conversation."
+            ),
+            handler.response("/GITHUB UNMAP @Octocat  ", CONVERSATION_ID)
+        )
+        every { redisService.removeAuthorMapping(CONVERSATION_ID, "Octocat") } returns false
+        assertEquals(
+            "No mapping found for GitHub @Octocat in this conversation.",
+            handler.response("/github unmap Octocat", CONVERSATION_ID).orEmpty()
+        )
+    }
+
+    @Test
+    fun `unmap rejects invalid syntax without deleting anything`() {
+        for (command in listOf(
+            "/github unmap",
+            "/github unmap bad/name",
+            "/github unmap octocat extra"
+        )) {
+            assertContains(handler.response(command, CONVERSATION_ID).orEmpty(), "Usage:")
+        }
+        assertNull(handler.response("/github unmapping octocat", CONVERSATION_ID))
+        verify(exactly = 0) { redisService.removeAuthorMapping(any(), any()) }
+    }
+
+    @Test
+    fun `unmap stays silent on storage failure`() {
+        every { redisService.removeAuthorMapping(CONVERSATION_ID, "octocat") } throws
+            IllegalStateException("private storage details")
+        assertNull(handler.response("/github unmap octocat", CONVERSATION_ID))
+    }
+
+    private fun GitHubCommandHandler.Response?.orEmpty(): String = this?.text.orEmpty()
 
     private companion object {
         val CONVERSATION_ID = QualifiedId(UUID.randomUUID(), "conversation.example.com")
