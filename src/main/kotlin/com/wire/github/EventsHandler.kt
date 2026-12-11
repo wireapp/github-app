@@ -15,7 +15,7 @@ class EventsHandler : WireEventsHandlerSuspending() {
     private val commandHandler = GitHubCommandHandler(
         redisService = redisService,
         usageMetrics = usageMetrics,
-        getUsers = { manager.getUsers(it) }
+        getUsers = { manager.getUsersSuspending(it) }
     )
 
     override suspend fun onTextMessageReceived(wireMessage: WireMessage.Text) {

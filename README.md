@@ -87,7 +87,8 @@ The action accepts these inputs:
 Successful mappings and removals receive a confirmation message. Invalid commands receive usage help; operational failures are logged without sending a message.
 
 Mappings are stored in Redis per conversation and preserve the registered login's capitalization.
-Any conversation participant can register or replace a mapping. Use the same command again to update it.
+Any conversation participant can register, replace, or remove a mapping. Use the same command again to update it. Removal deletes all capitalization variants of the handle.
+`/github map list` lists mappings; use `/github map list @me` to map the GitHub handle `list`.
 
 | Notification | Who receives a native Wire mention |
 |--------------|-------------------------------------|

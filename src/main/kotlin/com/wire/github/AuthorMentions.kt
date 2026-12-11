@@ -77,24 +77,31 @@ internal fun TemplateHandler.repositoryMentions(
             }
         }
     }
+    return requestedChangesMention(event, response, text, others) + bodyMentions
+}
+
+private fun requestedChangesMention(
+    event: String,
+    response: GitHubResponse,
+    text: String,
+    mappings: Map<String, QualifiedId>
+): List<WireMessage.Mention> {
+    if (event != "pull_request_review" ||
+        response.action != "submitted" ||
+        response.review?.changesRequested != true
+    ) {
+        return emptyList()
+    }
     val login = response.pullRequest?.user?.login
-    val recipient = others[login] ?: others.entries
+    val recipient = mappings[login] ?: mappings.entries
         .singleOrNull { it.key.equals(login, ignoreCase = true) }
         ?.value
     val offset = text.indexOf("@$login")
-    val authorMention = if (
-        event == "pull_request_review" &&
-        response.action == "submitted" &&
-        response.review?.changesRequested == true &&
-        recipient != null &&
-        login != null &&
-        offset >= 0
-    ) {
+    return if (recipient != null && login != null && offset >= 0) {
         listOf(WireMessage.Mention(recipient, offset, login.length + 1))
     } else {
         emptyList()
     }
-    return authorMention + bodyMentions
 }
 
 private fun TemplateHandler.mentionRanges(

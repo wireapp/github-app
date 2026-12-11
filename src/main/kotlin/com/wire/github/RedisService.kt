@@ -45,6 +45,8 @@ class RedisService(
         )
     }
 
+    // Redis HDEL accepts varargs; one batch avoids a network round trip per case variant.
+    @Suppress("SpreadOperator")
     fun removeAuthorMapping(
         conversationId: QualifiedId,
         login: String

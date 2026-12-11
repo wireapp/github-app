@@ -8,11 +8,13 @@ import com.wire.sdk.model.QualifiedId
 import com.wire.sdk.model.WireMessage
 import com.wire.sdk.model.WireUser
 import org.slf4j.LoggerFactory
+import io.lettuce.core.RedisException
+import com.wire.sdk.exception.WireException
 
 internal class GitHubCommandHandler(
     private val redisService: RedisService,
     private val usageMetrics: UsageMetrics,
-    private val getUsers: (List<QualifiedId>) -> List<WireUser>,
+    private val getUsers: suspend (List<QualifiedId>) -> List<WireUser>,
     private val host: String = ENV_VAR_HOST,
     private val generateSecret: () -> String = SessionIdentifierGenerator::generate,
     private val generateActionsToken: () -> String = ActionsTokenGenerator::generate
@@ -23,7 +25,7 @@ internal class GitHubCommandHandler(
 
     private val logger = LoggerFactory.getLogger(this::class.java)
 
-    fun response(
+    suspend fun response(
         command: String,
         conversationId: QualifiedId,
         mentions: List<WireMessage.Mention> = emptyList(),
@@ -76,7 +78,8 @@ internal class GitHubCommandHandler(
         val selectedUser = mention?.takeIf {
             it.offset == target?.range?.first && it.length == target.value.length
         }
-        val userId = if (target?.value == "@me") senderId else selectedUser?.userId
+        val userId = selectedUser?.userId
+            ?: senderId.takeIf { target?.value.equals("@me", ignoreCase = true) }
         return if (!GITHUB_LOGIN.matches(login) || userId == null) {
             Response(
                 "Usage: `$MENTIONS_MAP_COMMAND <github-login> @Wire user` " +
@@ -86,14 +89,14 @@ internal class GitHubCommandHandler(
             try {
                 redisService.setAuthorMapping(conversationId, login, userId)
                 Response("Mapped GitHub @$login in this conversation.")
-            } catch (exception: Exception) {
+            } catch (exception: RedisException) {
                 logger.error("Failed to save GitHub author mapping", exception)
                 null
             }
         }
     }
 
-    private fun listMappings(conversationId: QualifiedId): Response? =
+    private suspend fun listMappings(conversationId: QualifiedId): Response? =
         try {
             val mappings = redisService.getAuthorMappings(conversationId)
             Response(
@@ -108,12 +111,15 @@ internal class GitHubCommandHandler(
                                 "\n"
                             ) { (login, user) ->
                                 val name = names[user]?.takeIf { it.isNotBlank() } ?: "Unknown user"
-                                "@$login → $name"
+                                "@$login → ${plainDisplayName(name)}"
                             }
                 }
             )
-        } catch (exception: Exception) {
+        } catch (exception: RedisException) {
             logger.error("Failed to list GitHub author mappings", exception)
+            null
+        } catch (exception: WireException) {
+            logger.error("Failed to load mapped Wire users", exception)
             null
         }
 
@@ -123,7 +129,7 @@ internal class GitHubCommandHandler(
     ): Response? {
         val parts = command.trimEnd().split(Regex("\\s+"))
         val login = parts.getOrNull(2).orEmpty().removePrefix("@")
-        return if (parts.size != 3 || !GITHUB_LOGIN.matches(login)) {
+        return if (parts.size != UNMAP_WORD_COUNT || !GITHUB_LOGIN.matches(login)) {
             Response("Usage: `$MENTIONS_UNMAP_COMMAND <github-login>`.")
         } else {
             try {
@@ -132,7 +138,7 @@ internal class GitHubCommandHandler(
                 } else {
                     Response("No mapping found for GitHub @$login in this conversation.")
                 }
-            } catch (exception: Exception) {
+            } catch (exception: RedisException) {
                 logger.error("Failed to remove GitHub author mapping", exception)
                 null
             }
@@ -191,6 +197,7 @@ internal class GitHubCommandHandler(
         get() = host.trimEnd('/')
 
     companion object {
+        private const val UNMAP_WORD_COUNT = 3
         const val MENTIONS_MAP_COMMAND = "/github map"
         const val MAPPINGS_LIST_COMMAND = "/github map list"
         const val MENTIONS_UNMAP_COMMAND = "/github unmap"
@@ -215,3 +222,8 @@ internal class GitHubCommandHandler(
                 "- `$HELP_COMMAND` - Show this help message"
     }
 }
+
+private fun plainDisplayName(name: String): String =
+    name.replace(Regex("[\\r\\n]+"), " ").replace(Regex("[\\\\`*_{}\\[\\]()<>#+.!|~-]")) {
+        "\\${it.value}"
+    }
