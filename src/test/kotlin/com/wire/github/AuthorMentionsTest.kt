@@ -50,6 +50,10 @@ class AuthorMentionsTest {
             redisService
         )
 
+        assertEquals(
+            "🔄 **Pull request** update: **changes_requested** by **reviewer cc @octocat**",
+            text.trim().lineSequence().first()
+        )
         assertEquals(listOf(userId, otherId), mentions.map { it.userId })
         assertEquals(
             listOf("@octocat", "@other"),
