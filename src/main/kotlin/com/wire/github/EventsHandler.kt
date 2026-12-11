@@ -32,10 +32,14 @@ class EventsHandler : WireEventsHandlerSuspending() {
                 "senderId: ${wireMessage.sender}"
         )
         manager.sendMessage(
-            message = WireMessage.Text.create(
-                conversationId = wireMessage.conversationId,
-                text = response.text
-            )
+            message = when (response) {
+                is GitHubCommandHandler.Response.Message -> WireMessage.Text.create(
+                    conversationId = wireMessage.conversationId,
+                    text = response.text
+                )
+                is GitHubCommandHandler.Response.Reaction ->
+                    WireMessage.Reaction.create(wireMessage, setOf(response.emoji))
+            }
         )
         logger.info(
             "Event is processed successfully. Event: TextMessageReceived (GitHub command), " +

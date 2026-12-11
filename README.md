@@ -84,7 +84,7 @@ The action accepts these inputs:
 | `/github actions help` | Show the Actions endpoint, token usage, and reusable action example. |
 
 
-Successful mappings and removals receive a confirmation message. Invalid commands receive usage help; operational failures are logged without sending a message.
+Successful self mappings, selected-user mappings, and removals receive a ✅ reaction on the command. Failed operations receive ❌; invalid commands receive usage help.
 
 Mappings are stored in Redis per conversation and preserve the registered login's capitalization.
 Any conversation participant can register, replace, or remove a mapping. Use the same command again to update it. Removal deletes all capitalization variants of the handle.

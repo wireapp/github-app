@@ -19,9 +19,15 @@ internal class GitHubCommandHandler(
     private val generateSecret: () -> String = SessionIdentifierGenerator::generate,
     private val generateActionsToken: () -> String = ActionsTokenGenerator::generate
 ) {
-    data class Response(
-        val text: String
-    )
+    sealed interface Response {
+        data class Message(
+            val text: String
+        ) : Response
+
+        data class Reaction(
+            val emoji: String
+        ) : Response
+    }
 
     private val logger = LoggerFactory.getLogger(this::class.java)
 
@@ -81,17 +87,17 @@ internal class GitHubCommandHandler(
         val userId = selectedUser?.userId
             ?: senderId.takeIf { target?.value.equals("@me", ignoreCase = true) }
         return if (!GITHUB_LOGIN.matches(login) || userId == null) {
-            Response(
+            Response.Message(
                 "Usage: `$MENTIONS_MAP_COMMAND <github-login> @Wire user` " +
                     "(select one user from Wire's mention picker, or use @me to map yourself)."
             )
         } else {
             try {
                 redisService.setAuthorMapping(conversationId, login, userId)
-                Response("Mapped GitHub @$login in this conversation.")
+                Response.Reaction("✅")
             } catch (exception: RedisException) {
                 logger.error("Failed to save GitHub author mapping", exception)
-                null
+                Response.Reaction("❌")
             }
         }
     }
@@ -99,7 +105,7 @@ internal class GitHubCommandHandler(
     private suspend fun listMappings(conversationId: QualifiedId): Response? =
         try {
             val mappings = redisService.getAuthorMappings(conversationId)
-            Response(
+            Response.Message(
                 if (mappings.isEmpty()) {
                     "No GitHub mappings in this conversation."
                 } else {
@@ -117,10 +123,10 @@ internal class GitHubCommandHandler(
             )
         } catch (exception: RedisException) {
             logger.error("Failed to list GitHub author mappings", exception)
-            null
+            Response.Reaction("❌")
         } catch (exception: WireException) {
             logger.error("Failed to load mapped Wire users", exception)
-            null
+            Response.Reaction("❌")
         }
 
     private fun removeMapping(
@@ -130,17 +136,17 @@ internal class GitHubCommandHandler(
         val parts = command.trimEnd().split(Regex("\\s+"))
         val login = parts.getOrNull(2).orEmpty().removePrefix("@")
         return if (parts.size != UNMAP_WORD_COUNT || !GITHUB_LOGIN.matches(login)) {
-            Response("Usage: `$MENTIONS_UNMAP_COMMAND <github-login>`.")
+            Response.Message("Usage: `$MENTIONS_UNMAP_COMMAND <github-login>`.")
         } else {
             try {
                 if (redisService.removeAuthorMapping(conversationId, login)) {
-                    Response("Removed the mapping for GitHub @$login in this conversation.")
+                    Response.Reaction("✅")
                 } else {
-                    Response("No mapping found for GitHub @$login in this conversation.")
+                    Response.Reaction("❌")
                 }
             } catch (exception: RedisException) {
                 logger.error("Failed to remove GitHub author mapping", exception)
-                null
+                Response.Reaction("❌")
             }
         }
     }
@@ -179,7 +185,7 @@ internal class GitHubCommandHandler(
     }
 
     private fun trackedHelp(response: String): Response =
-        Response(response).also { usageMetrics.onHelpCommand() }
+        Response.Message(response).also { usageMetrics.onHelpCommand() }
 
     private fun getOrCreateSecret(conversationId: QualifiedId): String =
         redisService.getWebhookSecret(conversationId)

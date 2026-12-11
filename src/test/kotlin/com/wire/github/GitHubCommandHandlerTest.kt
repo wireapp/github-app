@@ -155,7 +155,7 @@ class GitHubCommandHandlerTest {
             )
 
             assertEquals(
-                GitHubCommandHandler.Response("Mapped GitHub @Octocat in this conversation."),
+                GitHubCommandHandler.Response.Reaction("✅"),
                 response
             )
             verify(
@@ -194,7 +194,7 @@ class GitHubCommandHandlerTest {
             )
 
             assertEquals(
-                GitHubCommandHandler.Response("Mapped GitHub @Octocat in this conversation."),
+                GitHubCommandHandler.Response.Reaction("✅"),
                 response
             )
             verify(exactly = 1) { redisService.setAuthorMapping(CONVERSATION_ID, "Octocat", user) }
@@ -232,7 +232,7 @@ class GitHubCommandHandlerTest {
             every { redisService.setAuthorMapping(CONVERSATION_ID, "Octocat", user) } returns Unit
 
             assertEquals(
-                GitHubCommandHandler.Response("Mapped GitHub @Octocat in this conversation."),
+                GitHubCommandHandler.Response.Reaction("✅"),
                 handler.response("$command  ", CONVERSATION_ID, mentions)
             )
             assertContains(
@@ -247,7 +247,7 @@ class GitHubCommandHandlerTest {
         }
 
     @Test
-    fun `map stays silent on storage failure`() =
+    fun `map reacts with failure on storage failure`() =
         runBlocking {
             val sender = QualifiedId(UUID.randomUUID(), "sender.example.com")
             every { redisService.setAuthorMapping(any(), any(), any()) } throws
@@ -259,7 +259,16 @@ class GitHubCommandHandlerTest {
                 senderId = sender
             )
 
-            assertNull(response)
+            assertEquals(GitHubCommandHandler.Response.Reaction("❌"), response)
+            val command = "/github map octocat @Wire User"
+            assertEquals(
+                GitHubCommandHandler.Response.Reaction("❌"),
+                handler.response(
+                    command,
+                    CONVERSATION_ID,
+                    listOf(WireMessage.Mention(sender, command.indexOf("@Wire"), 10))
+                )
+            )
         }
 
     @Test
@@ -284,7 +293,7 @@ class GitHubCommandHandlerTest {
         }
 
     @Test
-    fun `list reports empty mappings and stays silent on storage failure`() =
+    fun `list reports empty mappings and reacts with failure on storage failure`() =
         runBlocking {
             every { redisService.getAuthorMappings(CONVERSATION_ID) } returns emptyMap()
             assertEquals(
@@ -293,7 +302,10 @@ class GitHubCommandHandlerTest {
             )
             every { redisService.getAuthorMappings(CONVERSATION_ID) } throws
                 RedisException("private storage details")
-            assertNull(handler.response("/github map list", CONVERSATION_ID))
+            assertEquals(
+                GitHubCommandHandler.Response.Reaction("❌"),
+                handler.response("/github map list", CONVERSATION_ID)
+            )
         }
 
     @Test
@@ -311,14 +323,17 @@ class GitHubCommandHandlerTest {
         }
 
     @Test
-    fun `list stays silent on profile lookup failure`() =
+    fun `list reacts with failure on profile lookup failure`() =
         runBlocking {
             val user = QualifiedId(UUID.randomUUID(), "other.example.com")
             every { redisService.getAuthorMappings(CONVERSATION_ID) } returns
                 mapOf("octocat" to user)
             coEvery { getUsers(listOf(user)) } throws WireException.InvalidParameter()
 
-            assertNull(handler.response("/github map list", CONVERSATION_ID))
+            assertEquals(
+                GitHubCommandHandler.Response.Reaction("❌"),
+                handler.response("/github map list", CONVERSATION_ID)
+            )
         }
 
     @Test
@@ -326,15 +341,13 @@ class GitHubCommandHandlerTest {
         runBlocking {
             every { redisService.removeAuthorMapping(CONVERSATION_ID, "Octocat") } returns true
             assertEquals(
-                GitHubCommandHandler.Response(
-                    "Removed the mapping for GitHub @Octocat in this conversation."
-                ),
+                GitHubCommandHandler.Response.Reaction("✅"),
                 handler.response("/GITHUB UNMAP @Octocat  ", CONVERSATION_ID)
             )
             every { redisService.removeAuthorMapping(CONVERSATION_ID, "Octocat") } returns false
             assertEquals(
-                "No mapping found for GitHub @Octocat in this conversation.",
-                handler.response("/github unmap Octocat", CONVERSATION_ID).orEmpty()
+                GitHubCommandHandler.Response.Reaction("❌"),
+                handler.response("/github unmap Octocat", CONVERSATION_ID)
             )
         }
 
@@ -353,11 +366,14 @@ class GitHubCommandHandlerTest {
         }
 
     @Test
-    fun `unmap stays silent on storage failure`() =
+    fun `unmap reacts with failure on storage failure`() =
         runBlocking {
             every { redisService.removeAuthorMapping(CONVERSATION_ID, "octocat") } throws
                 RedisException("private storage details")
-            assertNull(handler.response("/github unmap octocat", CONVERSATION_ID))
+            assertEquals(
+                GitHubCommandHandler.Response.Reaction("❌"),
+                handler.response("/github unmap octocat", CONVERSATION_ID)
+            )
         }
 
     @Test
@@ -411,7 +427,8 @@ class GitHubCommandHandlerTest {
             )
         }
 
-    private fun GitHubCommandHandler.Response?.orEmpty(): String = this?.text.orEmpty()
+    private fun GitHubCommandHandler.Response?.orEmpty(): String =
+        (this as? GitHubCommandHandler.Response.Message)?.text.orEmpty()
 
     private companion object {
         val CONVERSATION_ID = QualifiedId(UUID.randomUUID(), "conversation.example.com")
