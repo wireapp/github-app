@@ -68,7 +68,7 @@ internal fun TemplateHandler.repositoryMentions(
     val others = mappings.filter { (login, userId) ->
         !login.equals(author, ignoreCase = true) && userId !in authorIds
     }
-    return if (others.isEmpty()) {
+    val bodyMentions = if (others.isEmpty()) {
         emptyList()
     } else {
         mentionRanges(event, response).flatMap { range ->
@@ -77,6 +77,24 @@ internal fun TemplateHandler.repositoryMentions(
             }
         }
     }
+    val login = response.pullRequest?.user?.login
+    val recipient = others[login] ?: others.entries
+        .singleOrNull { it.key.equals(login, ignoreCase = true) }
+        ?.value
+    val offset = text.indexOf("@$login")
+    val authorMention = if (
+        event == "pull_request_review" &&
+        response.action == "submitted" &&
+        response.review?.changesRequested == true &&
+        recipient != null &&
+        login != null &&
+        offset >= 0
+    ) {
+        listOf(WireMessage.Mention(recipient, offset, login.length + 1))
+    } else {
+        emptyList()
+    }
+    return authorMention + bodyMentions
 }
 
 private fun TemplateHandler.mentionRanges(

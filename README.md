@@ -92,12 +92,13 @@ Any conversation participant can register or replace a mapping. Use the same com
 | Notification | Who receives a native Wire mention |
 |--------------|-------------------------------------|
 | PR review request | The mapped requested reviewer. |
+| PR review with `changes_requested` | The mapped PR author, excluding the reviewer, plus explicit body tags. |
 | PR review, PR inline comment, issue/PR conversation comment | Explicit `@github-login` tags in the body, excluding the reviewer/comment author. |
 | Issue opened, reopened, closed | Explicit tags in the rendered title/body, excluding the issue author. |
 | Custom Actions message | Explicit tags in `text`. |
 | Other repository notifications | Nobody. |
 
-Automatic review requests also accept a unique mapping with different capitalization.
+Automatic review requests and requested-changes author mentions also accept a unique mapping with different capitalization.
 If mention resolution fails, notifications are still delivered as plain text. Tags inside
 code spans or blocks currently follow the same mention rules as other text.
 
