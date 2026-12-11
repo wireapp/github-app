@@ -8,6 +8,9 @@ data class Review(
     val user: User? = null,
     val state: String
 ) {
+    val changesRequested: Boolean
+        get() = state == "changes_requested"
+
     val emoji: String
         get() = when (state) {
             "approved" -> "✅"

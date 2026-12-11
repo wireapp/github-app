@@ -23,6 +23,73 @@ class AuthorMentionsTest {
         ).copy(action = "review_requested", requestedReviewer = User("", "Octocat"))
 
     @Test
+    fun `requested changes mention mapped PR author and preserve body mentions`() {
+        val handler = TemplateHandler()
+        val original = KtxSerializer.json.decodeFromString<GitHubResponse>(
+            TestFixtures.event("pull_request_review.submitted")
+        )
+        val otherId = QualifiedId(UUID.randomUUID(), "other.example.com")
+        every { redisService.getAuthorMappings(conversationId) } returns mapOf(
+            "Octocat" to userId,
+            "other" to otherId
+        )
+        val model = original.copy(
+            review = original.review!!.copy(
+                state = "changes_requested",
+                user = User("", "reviewer"),
+                body = "Please update this with @other."
+            ),
+            pullRequest = original.pullRequest!!.copy(user = User("", "octocat"))
+        )
+        val text = handler.handleEvent("pull_request_review", model).orEmpty()
+        val mentions = handler.repositoryMentions(
+            "pull_request_review",
+            model,
+            text,
+            conversationId,
+            redisService
+        )
+
+        assertEquals(
+            "🔄 **Pull request** update: **changes_requested** by **reviewer cc @octocat**",
+            text.trim().lineSequence().first()
+        )
+        assertEquals(listOf(userId, otherId), mentions.map { it.userId })
+        assertEquals(
+            listOf("@octocat", "@other"),
+            mentions.map {
+                text.substring(it.offset, it.offset + it.length)
+            }
+        )
+
+        for (mappings in listOf(emptyMap(), mapOf("reviewer" to userId, "octocat" to userId))) {
+            every { redisService.getAuthorMappings(conversationId) } returns mappings
+            assertTrue(
+                handler
+                    .repositoryMentions(
+                        "pull_request_review",
+                        model,
+                        text,
+                        conversationId,
+                        redisService
+                    ).isEmpty()
+            )
+        }
+        every { redisService.getAuthorMappings(conversationId) } returns mapOf("octocat" to userId)
+        val approved = model.copy(review = model.review!!.copy(state = "approved", body = "LGTM"))
+        assertTrue(
+            handler
+                .repositoryMentions(
+                    "pull_request_review",
+                    approved,
+                    handler.handleEvent("pull_request_review", approved).orEmpty(),
+                    conversationId,
+                    redisService
+                ).isEmpty()
+        )
+    }
+
+    @Test
     fun `Actions require exact tagged names and preserve emoji offsets`() {
         every { redisService.getAuthorMappings(conversationId) } returns mapOf("octocat" to userId)
         val text = "🚀 @octocat please check Octocat octocat @Octocat @unknown and @octocat"

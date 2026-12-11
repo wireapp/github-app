@@ -66,6 +66,7 @@ class TemplateHandlerTest {
         )
 
         assertContains(message.orEmpty(), "🔄")
+        assertContains(message.orEmpty(), "@${reviewResponse(null).pullRequest!!.user.login}")
     }
 
     @Test

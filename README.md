@@ -75,24 +75,31 @@ The action accepts these inputs:
 | Command | Description |
 |---------|-------------|
 | `/github map <github-login> @Wire user` | Register or replace an author mapping for this conversation; select the user with Wire’s mention picker. |
+| `/github map <github-login> @me` | Map a GitHub handle to yourself in this conversation; no mention picker required. |
+| `/github map list` | List all GitHub handles and Wire display names in this conversation, without mentions or notifications. |
+| `/github unmap <github-login>` | Remove a mapping in this conversation (case-insensitive GitHub handle). |
 | `/github help` | List available commands and notification approaches. |
 | `/github tokens` | Show or create the webhook secret and Actions token. |
 | `/github webhook help` | Show repository webhook setup instructions. |
 | `/github actions help` | Show the Actions endpoint, token usage, and reusable action example. |
 
 
+Successful self mappings, selected-user mappings, and removals receive a ✅ reaction on the command. Failed operations receive ❌; invalid commands receive usage help.
+
 Mappings are stored in Redis per conversation and preserve the registered login's capitalization.
-Any conversation participant can register or replace a mapping. Use the same command again to update it.
+Any conversation participant can register, replace, or remove a mapping. Use the same command again to update it. Removal deletes all capitalization variants of the handle.
+`/github map list` lists mappings; use `/github map list @me` to map the GitHub handle `list`.
 
 | Notification | Who receives a native Wire mention |
 |--------------|-------------------------------------|
 | PR review request | The mapped requested reviewer. |
+| PR review with `changes_requested` | The mapped PR author, excluding the reviewer, plus explicit body tags. |
 | PR review, PR inline comment, issue/PR conversation comment | Explicit `@github-login` tags in the body, excluding the reviewer/comment author. |
 | Issue opened, reopened, closed | Explicit tags in the rendered title/body, excluding the issue author. |
 | Custom Actions message | Explicit tags in `text`. |
 | Other repository notifications | Nobody. |
 
-Automatic review requests also accept a unique mapping with different capitalization.
+Automatic review requests and requested-changes author mentions also accept a unique mapping with different capitalization.
 If mention resolution fails, notifications are still delivered as plain text. Tags inside
 code spans or blocks currently follow the same mention rules as other text.
 
