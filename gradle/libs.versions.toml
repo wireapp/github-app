@@ -11,7 +11,7 @@ koin-version = "4.2.2"
 wire-sdk-version = "0.4.0"
 redis-version = "6.7.1.RELEASE"
 mustache-version = "0.9.14"
-mockk-version = "1.14.11"
+mockk-version = "1.14.12"
 micrometer-version = "1.17.2"
 shadow = "9.6.1"
 
