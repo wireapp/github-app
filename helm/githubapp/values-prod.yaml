@@ -1,7 +1,7 @@
 # Production environment overrides
 image:
   repository: quay.io/wire/github-app
-  tag: "sha-23eb24f"
+  tag: "sha-4837eeb"
 # Served by Envoy Gateway, see cailleach targets/wire/apps-prod/integrations.
 ingress:
   enabled: false
