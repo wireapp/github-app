@@ -18,6 +18,7 @@ import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import io.ktor.client.request.header
 import io.micrometer.prometheusmetrics.PrometheusConfig
 import io.micrometer.prometheusmetrics.PrometheusMeterRegistry
@@ -385,25 +386,72 @@ class ApplicationTest {
         every {
             wireAppSdk.getApplicationManager().sendMessage(message = capture(sentMessage))
         } returns UUID.randomUUID()
-        val payload = TestFixtures.event("pull_request.opened").replaceFirst(
-            "\"action\": \"opened\"",
-            "\"action\": \"review_requested\", " +
-                "\"requested_reviewer\": {\"login\": \"Octocat\", \"avatar_url\": \"\"}"
-        )
-
         testApplication {
             application { configureRouting() }
-            val response = client.post("/${CONVERSATION_ID.id}/${CONVERSATION_ID.domain}") {
-                contentType(ContentType.Application.Json)
-                header("X-GitHub-Event", "pull_request")
-                header("X-Hub-Signature", "sha1=$DUMMY_SIGNATURE")
-                header("X-GitHub-Delivery", "review-request")
-                setBody(payload)
-            }
+            val response = client.postReviewRequest()
 
             assertEquals(HttpStatusCode.OK, response.status)
             assertEquals(listOf(WireMessage.Mention(userId, 0, 8)), sentMessage.captured.mentions)
             assertTrue(sentMessage.captured.text.startsWith("@Octocat,"))
+        }
+    }
+
+    @Test
+    fun `review request webhook sends nothing when its reviewer is not mapped`() {
+        val redisService = GlobalContext.get().get<RedisService>()
+        val wireAppSdk = GlobalContext.get().get<WireAppSdk>()
+        every { redisService.isWebhookSignatureValid(any(), any(), any(), any()) } returns true
+        every { redisService.getAuthorMapping(CONVERSATION_ID, "Octocat") } returns null
+
+        testApplication {
+            application { module() }
+
+            assertEquals(HttpStatusCode.OK, client.postReviewRequest().status)
+            verify(exactly = 0) {
+                wireAppSdk.getApplicationManager().sendMessage(message = any())
+            }
+            val metrics = client.get("/metrics").bodyAsText()
+            assertFalse(metrics.contains("githubapp_notifications_sent_total{"))
+            assertFalse(metrics.contains("githubapp_unsupported_events_total{"))
+        }
+    }
+
+    @Test
+    fun `review request webhook is still delivered when the mapping lookup fails`() {
+        val redisService = GlobalContext.get().get<RedisService>()
+        val wireAppSdk = GlobalContext.get().get<WireAppSdk>()
+        every { redisService.isWebhookSignatureValid(any(), any(), any(), any()) } returns true
+        every { redisService.getAuthorMapping(CONVERSATION_ID, "Octocat") } throws
+            IllegalStateException("Redis unavailable")
+        val sentMessage = slot<WireMessage.Text>()
+        every {
+            wireAppSdk.getApplicationManager().sendMessage(message = capture(sentMessage))
+        } returns UUID.randomUUID()
+
+        testApplication {
+            application { configureRouting() }
+
+            assertEquals(HttpStatusCode.OK, client.postReviewRequest().status)
+            assertTrue(sentMessage.captured.text.startsWith("@Octocat,"))
+            assertTrue(sentMessage.captured.mentions.isEmpty())
+        }
+    }
+
+    @Test
+    fun `opened pull request webhook is still sent when nobody is mapped`() {
+        val redisService = GlobalContext.get().get<RedisService>()
+        val wireAppSdk = GlobalContext.get().get<WireAppSdk>()
+        every { redisService.isWebhookSignatureValid(any(), any(), any(), any()) } returns true
+
+        testApplication {
+            application { configureRouting() }
+
+            val response = client.postPullRequest(TestFixtures.event("pull_request.opened"))
+
+            assertEquals(HttpStatusCode.OK, response.status)
+            verify(exactly = 1) {
+                wireAppSdk.getApplicationManager().sendMessage(message = any())
+            }
         }
     }
 
@@ -653,6 +701,24 @@ class ApplicationTest {
         )
         return redisService to wireAppSdk
     }
+
+    private suspend fun io.ktor.client.HttpClient.postReviewRequest() =
+        postPullRequest(
+            TestFixtures.event("pull_request.opened").replaceFirst(
+                "\"action\": \"opened\"",
+                "\"action\": \"review_requested\", " +
+                    "\"requested_reviewer\": {\"login\": \"Octocat\", \"avatar_url\": \"\"}"
+            )
+        )
+
+    private suspend fun io.ktor.client.HttpClient.postPullRequest(payload: String) =
+        post("/${CONVERSATION_ID.id}/${CONVERSATION_ID.domain}") {
+            contentType(ContentType.Application.Json)
+            header("X-GitHub-Event", "pull_request")
+            header("X-Hub-Signature", "sha1=$DUMMY_SIGNATURE")
+            header("X-GitHub-Delivery", "pull-request")
+            setBody(payload)
+        }
 
     private suspend fun io.ktor.client.HttpClient.postActionsMessage(
         payload: String = """{"text":"CI failed"}"""

@@ -137,22 +137,33 @@ fun Application.configureRouting() {
                 return@post call.response.status(HttpStatusCode.OK)
             }
 
+            val qualifiedConversationId = QualifiedId(
+                id = UUID.fromString(conversationId),
+                domain = conversationDomain
+            )
+            val mentions = call.resolveMentions {
+                templateHandler.repositoryMentions(
+                    event,
+                    response,
+                    messageTemplate,
+                    qualifiedConversationId,
+                    redisService
+                )
+            }
+
+            // Null means the lookup failed: deliver anyway, as the reviewer may be mapped.
+            if (isReviewRequest(event, response) && mentions?.isEmpty() == true) {
+                application.log.info(
+                    "Requested reviewer is not mapped, skipping $event delivery $delivery"
+                )
+                return@post call.response.status(HttpStatusCode.OK)
+            }
+
             wireAppSdk.getApplicationManager().sendMessage(
                 message = WireMessage.Text.create(
-                    conversationId = QualifiedId(
-                        id = UUID.fromString(conversationId),
-                        domain = conversationDomain
-                    ),
+                    conversationId = qualifiedConversationId,
                     text = messageTemplate,
-                    mentions = call.resolveMentions {
-                        templateHandler.repositoryMentions(
-                            event,
-                            response,
-                            messageTemplate,
-                            QualifiedId(UUID.fromString(conversationId), conversationDomain),
-                            redisService
-                        )
-                    }
+                    mentions = mentions.orEmpty()
                 )
             )
             usageMetrics.onNotificationSent(event = event)
@@ -218,13 +229,14 @@ private fun Route.configureActionsRoute(
         val request = call.receiveActionsRequest(qualifiedConversationId)
             ?: return@post
 
+        val mentions = call.resolveMentions {
+            actionsMentions(request.text, qualifiedConversationId, redisService)
+        }
         wireAppSdk.getApplicationManager().sendMessage(
             message = WireMessage.Text.create(
                 conversationId = qualifiedConversationId,
                 text = request.text,
-                mentions = call.resolveMentions {
-                    actionsMentions(request.text, qualifiedConversationId, redisService)
-                }
+                mentions = mentions.orEmpty()
             )
         )
         call.response.status(HttpStatusCode.OK)
@@ -274,10 +286,11 @@ private fun ApplicationCall.bearerToken(): String? {
     }
 }
 
+/** Returns null when the lookup fails, as opposed to an empty list when nobody is mentioned. */
 @Suppress("TooGenericExceptionCaught") // Optional enrichment must not prevent message delivery.
 private fun ApplicationCall.resolveMentions(
     resolve: () -> List<WireMessage.Mention>
-): List<WireMessage.Mention> =
+): List<WireMessage.Mention>? =
     try {
         resolve()
     } catch (exception: java.util.concurrent.CancellationException) {
@@ -287,5 +300,5 @@ private fun ApplicationCall.resolveMentions(
             "Failed to resolve mentions; sending notification without mentions",
             exception
         )
-        emptyList()
+        null
     }
