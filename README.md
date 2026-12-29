@@ -92,7 +92,7 @@ Any conversation participant can register, replace, or remove a mapping. Use the
 
 | Notification | Who receives a native Wire mention |
 |--------------|-------------------------------------|
-| PR review request | The mapped requested reviewer. |
+| PR review request | The mapped requested reviewer. No message is sent if the reviewer is not mapped. |
 | PR review with `changes_requested` | The mapped PR author, excluding the reviewer, plus explicit body tags. |
 | PR review, PR inline comment, issue/PR conversation comment | Explicit `@github-login` tags in the body, excluding the reviewer/comment author. |
 | Issue opened, reopened, closed | Explicit tags in the rendered title/body, excluding the issue author. |

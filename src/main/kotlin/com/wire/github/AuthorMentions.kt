@@ -6,13 +6,18 @@ import com.wire.sdk.model.QualifiedId
 import com.wire.sdk.model.WireMessage
 import java.util.UUID
 
+internal fun isReviewRequest(
+    event: String,
+    response: GitHubResponse
+): Boolean = event == "pull_request" && response.action == "review_requested"
+
 internal fun reviewRequestMentions(
     event: String,
     response: GitHubResponse,
     conversationId: QualifiedId,
     redisService: RedisService
 ): List<WireMessage.Mention> {
-    if (event != "pull_request" || response.action != "review_requested") return emptyList()
+    if (!isReviewRequest(event, response)) return emptyList()
     return response.requestedReviewer
         ?.login
         ?.let { login ->
